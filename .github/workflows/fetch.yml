@@ -1,0 +1,66 @@
+name: fetch-ror2-mods
+
+on: workflow_dispatch
+
+permissions:
+  contents: write
+
+jobs:
+  fetch:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download mods and all dependencies from Thunderstore
+        run: |
+          python3 - <<'EOF'
+          import json, os, time, urllib.request
+
+          # 要装的 mod，依赖会自动一起下载
+          WANT = [
+              "bbepis-BepInExPack",
+              "IHarbHD-DebugToolkit",
+              "TeamMoonstorm-Starstorm2",
+              "DropPod-LookingGlass",
+              "KingEnderBrine-ProperSave",
+          ]
+
+          def get(url):
+              req = urllib.request.Request(url, headers={"User-Agent": "ror2-mod-fetch"})
+              for attempt in range(5):
+                  try:
+                      return urllib.request.urlopen(req, timeout=120).read()
+                  except Exception as e:
+                      print("  retry", attempt + 1, e)
+                      time.sleep(5)
+              raise RuntimeError("failed: " + url)
+
+          os.makedirs("mods", exist_ok=True)
+          versions = {}
+          queue = list(WANT)
+          while queue:
+              full = queue.pop(0)
+              if full in versions:
+                  continue
+              namespace, name = full.split("-", 1)
+              info = json.loads(get(f"https://thunderstore.io/api/experimental/package/{namespace}/{name}/"))
+              latest = info["latest"]
+              versions[full] = latest["version_number"]
+              print(full, latest["version_number"])
+              with open(f"mods/{full}-{latest['version_number']}.zip", "wb") as f:
+                  f.write(get(latest["download_url"]))
+              for dep in latest["dependencies"]:
+                  parts = dep.split("-")
+                  queue.append(parts[0] + "-" + "-".join(parts[1:-1]))
+              time.sleep(0.5)
+
+          with open("mods/versions.json", "w") as f:
+              json.dump(versions, f, indent=2)
+          print("total packages:", len(versions))
+          EOF
+
+      - name: Publish as a release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd mods && zip -r ../ror2-mods.zip . && cd ..
+          gh release delete mods --yes --cleanup-tag -R "$GITHUB_REPOSITORY" || true
+          gh release create mods ror2-mods.zip -R "$GITHUB_REPOSITORY" --title "RoR2 mods" --notes "Downloaded from Thunderstore by GitHub Actions"
