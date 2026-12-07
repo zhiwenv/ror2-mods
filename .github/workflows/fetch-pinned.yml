@@ -1,0 +1,37 @@
+name: fetch-pinned-versions
+
+on:
+  workflow_dispatch:
+    inputs:
+      packages:
+        description: "Space-separated Namespace-Name-Version list"
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  fetch:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download pinned packages
+        env:
+          PACKAGES: ${{ inputs.packages }}
+        run: |
+          mkdir pinned
+          for p in $PACKAGES; do
+            ns=$(echo "$p" | cut -d- -f1)
+            ver=$(echo "$p" | rev | cut -d- -f1 | rev)
+            name=$(echo "$p" | sed "s/^$ns-//; s/-$ver\$//")
+            echo "$ns / $name / $ver"
+            curl -fsSL --retry 5 -o "pinned/$p.zip" "https://thunderstore.io/package/download/$ns/$name/$ver/"
+          done
+          ls -la pinned
+
+      - name: Publish as a release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd pinned && zip -r ../pinned.zip . && cd ..
+          gh release delete pinned --yes --cleanup-tag -R "$GITHUB_REPOSITORY" || true
+          gh release create pinned pinned.zip -R "$GITHUB_REPOSITORY" --title "Pinned versions" --notes "$PACKAGES"
